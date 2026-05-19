@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Angle of Repose Calculator</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <!-- Using Google Fonts for a modern look -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="app-container">
+        <header>
+            <h1>Angle of Repose Calculator</h1>
+            <p>Accurately measure powder cone angle using your camera.</p>
+        </header>
+
+        <main>
+            <div class="card camera-section">
+                <div class="video-container">
+                    <video id="videoElement" autoplay playsinline></video>
+                    <canvas id="overlayCanvas"></canvas>
+                    <div class="scan-line"></div>
+                </div>
+                
+                <div class="controls" style="flex-wrap: wrap;">
+                    <button id="startBtn" class="btn primary">Start Camera</button>
+                    <button id="captureBtn" class="btn secondary" disabled>Capture Cone</button>
+                    <button id="uploadBtn" class="btn outline">Upload Image</button>
+                    <input type="file" id="fileInput" accept="image/*" style="display: none;">
+                </div>
+                
+                <div class="calibration-settings">
+                    <label for="calibrationInput">Calibration (pixels/cm) - Optional:</label>
+                    <input type="number" id="calibrationInput" placeholder="1.0" step="0.1" value="1.0">
+                </div>
+            </div>
+
+            <div class="card results-section" id="resultsSection" style="display: none;">
+                <h2>Analysis Results</h2>
+                
+                <div class="metrics">
+                    <div class="metric-box">
+                        <span class="metric-label">Angle</span>
+                        <span class="metric-value" id="resAngle">--°</span>
+                    </div>
+                    <div class="metric-box">
+                        <span class="metric-label">Height</span>
+                        <span class="metric-value" id="resHeight">--</span>
+                    </div>
+                    <div class="metric-box">
+                        <span class="metric-label">Diameter</span>
+                        <span class="metric-value" id="resDiameter">--</span>
+                    </div>
+                </div>
+
+                <div class="images-container">
+                    <div class="image-box">
+                        <h3>Processed Image</h3>
+                        <img id="processedImg" src="" alt="Processed result">
+                    </div>
+                    <div class="image-box">
+                        <h3>Detection Mask</h3>
+                        <img id="edgeImg" src="" alt="Detection mask">
+                    </div>
+                </div>
+
+                <button id="resetBtn" class="btn outline">Take Another Measurement</button>
+            </div>
+            
+            <div id="loadingOverlay" class="loading-overlay" style="display: none;">
+                <div class="spinner"></div>
+                <p>Analyzing Image...</p>
+            </div>
+        </main>
+    </div>
+
+    <!-- Hidden canvas for capturing image -->
+    <canvas id="captureCanvas" style="display:none;"></canvas>
+
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>

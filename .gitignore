@@ -1,0 +1,64 @@
+# 🔹 Python cache files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# 🔹 Virtual environment
+venv/
+env/
+ENV/
+.venv/
+
+# 🔹 Environment variables (IMPORTANT)
+.env
+.env.*
+
+# 🔹 Flask specific
+instance/
+.webassets-cache
+
+# 🔹 Logs
+*.log
+
+# 🔹 OS files
+.DS_Store
+Thumbs.db
+
+# 🔹 IDE / Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 🔹 Build / distribution
+build/
+dist/
+*.egg-info/
+
+# 🔹 Jupyter Notebook checkpoints
+.ipynb_checkpoints
+
+# 🔹 Coverage / testing
+.coverage
+htmlcov/
+
+# 🔹 Temporary files
+*.tmp
+*.temp
+
+# 🔹 OpenCV / media uploads (optional - if you store images/videos)
+uploads/
+static/uploads/
+media/
+
+# 🔹 Database files (if any local DB used)
+*.sqlite3
+*.db
+
+# 🔹 Gunicorn
+gunicorn.pid
+
+# 🔹 Node (if you later add frontend build)
+node_modules/
+npm-debug.log
+yarn-error.log
