@@ -2,6 +2,8 @@ import cv2
 import numpy as np
 import base64
 import math
+import pandas as pd
+from io import StringIO
 
 def process_cone_image(img, pixels_per_cm=1.0):
     # 1. Resize image for consistent processing speed and parameters
@@ -96,11 +98,43 @@ def process_cone_image(img, pixels_per_cm=1.0):
     
     if cone_radius_pixels == 0:
         raise ValueError("Invalid cone diameter detected.")
-        
-    # Calculate Angle of Repose
-    # angle = arctan(h / r) in degrees
-    angle_rad = math.atan(cone_h_pixels / cone_radius_pixels)
-    angle_deg = math.degrees(angle_rad)
+
+    # ============================================================
+    # IMPROVED ANGLE CALCULATION: Line fit using all contour points
+    # Uses concept from 3D fit: fit line to (radius, height) profile
+    # More robust than 3-point approach as it uses all edge points
+    # ============================================================
+
+    axis_x = base_center_x
+    tip_y = tip_point[1]
+
+    profile_points = []
+
+    for pt in cone_contour[:, 0, :]:
+        dx = pt[0] - axis_x
+        r = abs(dx)
+        h = pt[1] - tip_y
+
+        if r > 3 and h > 3 and h < cone_h_pixels * 0.95:
+            profile_points.append([r, h])
+
+    if len(profile_points) >= 10:
+        profile_points = np.array(profile_points, dtype=np.float64)
+        r_vals = profile_points[:, 0]
+        h_vals = profile_points[:, 1]
+        A = np.vstack([r_vals, np.ones(len(r_vals))]).T
+        slope, intercept = np.linalg.lstsq(A, h_vals, rcond=None)[0]
+
+        if slope > 0:
+            angle_deg = math.degrees(math.atan(slope))
+            cone_h_pixels_fit = slope * cone_radius_pixels + intercept
+            cone_h_pixels = cone_h_pixels_fit
+        else:
+            angle_rad = math.atan(cone_h_pixels / cone_radius_pixels)
+            angle_deg = math.degrees(angle_rad)
+    else:
+        angle_rad = math.atan(cone_h_pixels / cone_radius_pixels)
+        angle_deg = math.degrees(angle_rad)
     
     # Convert to real-world units
     # Since we scaled the image, we adjust pixels_per_cm
@@ -152,3 +186,344 @@ def process_cone_image(img, pixels_per_cm=1.0):
         'processed_image': f"data:image/jpeg;base64,{img_base64}",
         'edge_image': f"data:image/jpeg;base64,{edges_base64}"
     }
+
+
+# ============================================================
+# PARTICLE SIZE ANALYSIS MODULE
+# This module is independent from the Angle of Repose workflow
+# ============================================================
+
+def preprocess_for_particle_analysis(img):
+    """
+    Preprocess image for particle size detection.
+    
+    Args:
+        img: OpenCV image (BGR format)
+    
+    Returns:
+        cleaned: Binary image with preprocessed particles
+    """
+    # Convert to grayscale
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    
+    # Apply Gaussian blur to reduce noise
+    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+    
+    # Apply thresholding (Otsu's method for automatic threshold)
+    _, thresh = cv2.threshold(blurred, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    
+    # Morphological opening to remove small noise
+    kernel = np.ones((3, 3), np.uint8)
+    cleaned = cv2.morphologyEx(thresh, cv2.MORPH_OPEN, kernel)
+    
+    return cleaned
+
+
+def detect_particles(cleaned_img):
+    """
+    Detect individual particles from cleaned binary image.
+    
+    Args:
+        cleaned_img: Binary image with cleaned particles
+    
+    Returns:
+        contours: List of detected particle contours
+    """
+    contours, _ = cv2.findContours(
+        cleaned_img,
+        cv2.RETR_EXTERNAL,
+        cv2.CHAIN_APPROX_SIMPLE
+    )
+    return contours
+
+
+def calculate_particle_metrics(contours, min_area_threshold=10):
+    """
+    Calculate metrics for each detected particle.
+    Filters out noise by ignoring contours with area < min_area_threshold.
+    
+    Args:
+        contours: List of detected particle contours
+        min_area_threshold: Minimum area (in pixels) to consider a valid particle
+    
+    Returns:
+        particles_data: List of dictionaries containing particle metrics
+    """
+    particles_data = []
+    particle_id = 1
+    
+    for contour in contours:
+        # Calculate area
+        area = cv2.contourArea(contour)
+        
+        # Skip noise (contours with very small area)
+        if area < min_area_threshold:
+            continue
+        
+        # Calculate equivalent diameter from area
+        # diameter = sqrt((4 * area) / pi)
+        diameter_pixels = np.sqrt((4 * area) / np.pi)
+        
+        # Store particle data
+        particles_data.append({
+            'particle_id': particle_id,
+            'contour': contour,
+            'area_pixels': float(round(area, 2)),
+            'diameter_pixels': float(round(diameter_pixels, 2))
+        })
+        
+        particle_id += 1
+    
+    return particles_data
+
+
+def convert_diameter_to_mm(particles_data, pixels_per_cm=None):
+    """
+    Convert particle diameters from pixels to millimeters if calibration exists.
+    
+    Args:
+        particles_data: List of particle dictionaries
+        pixels_per_cm: Calibration factor (pixels per centimeter)
+    
+    Returns:
+        particles_data: Updated list with diameter in mm (if calibration available)
+    """
+    if pixels_per_cm is not None and pixels_per_cm > 0:
+        pixels_per_mm = pixels_per_cm / 10.0  # Convert cm to mm
+        for particle in particles_data:
+            diameter_mm = particle['diameter_pixels'] / pixels_per_mm
+            particle['diameter_mm'] = float(round(diameter_mm, 4))
+    else:
+        for particle in particles_data:
+            particle['diameter_mm'] = None
+    
+    return particles_data
+
+
+def create_particles_dataframe(particles_data):
+    """
+    Create a pandas DataFrame with particle information.
+    
+    Args:
+        particles_data: List of particle dictionaries
+    
+    Returns:
+        df: Pandas DataFrame with particle data
+    """
+    data_for_df = []
+    
+    for particle in particles_data:
+        row = {
+            'Particle ID': particle['particle_id'],
+            'Area (pixels²)': particle['area_pixels'],
+            'Diameter (pixels)': particle['diameter_pixels']
+        }
+        
+        if particle['diameter_mm'] is not None:
+            row['Diameter (mm)'] = particle['diameter_mm']
+        
+        data_for_df.append(row)
+    
+    df = pd.DataFrame(data_for_df)
+    return df
+
+
+def calculate_particle_statistics(particles_data):
+    """
+    Calculate summary statistics for particle sizes.
+    
+    Args:
+        particles_data: List of particle dictionaries
+    
+    Returns:
+        stats: Dictionary with particle statistics
+    """
+    if not particles_data:
+        return {
+            'total_count': 0,
+            'average_diameter_pixels': 0,
+            'min_diameter_pixels': 0,
+            'max_diameter_pixels': 0,
+            'median_diameter_pixels': 0,
+            'average_diameter_mm': None,
+            'min_diameter_mm': None,
+            'max_diameter_mm': None,
+            'median_diameter_mm': None
+        }
+    
+    diameters_pixels = np.array([p['diameter_pixels'] for p in particles_data])
+    
+    stats = {
+        'total_count': len(particles_data),
+        'average_diameter_pixels': float(round(np.mean(diameters_pixels), 2)),
+        'min_diameter_pixels': float(round(np.min(diameters_pixels), 2)),
+        'max_diameter_pixels': float(round(np.max(diameters_pixels), 2)),
+        'median_diameter_pixels': float(round(np.median(diameters_pixels), 2))
+    }
+    
+    # Check if diameter_mm is available
+    diameters_mm = [p['diameter_mm'] for p in particles_data if p['diameter_mm'] is not None]
+    if diameters_mm:
+        diameters_mm = np.array(diameters_mm)
+        stats['average_diameter_mm'] = float(round(np.mean(diameters_mm), 4))
+        stats['min_diameter_mm'] = float(round(np.min(diameters_mm), 4))
+        stats['max_diameter_mm'] = float(round(np.max(diameters_mm), 4))
+        stats['median_diameter_mm'] = float(round(np.median(diameters_mm), 4))
+    
+    return stats
+
+
+def draw_particles_on_image(img, particles_data, scale_factor=1.0):
+    """
+    Draw particle bounding rectangles and IDs on the image.
+    
+    Args:
+        img: Original image (BGR format)
+        particles_data: List of particle dictionaries
+        scale_factor: Scale factor used in preprocessing (to adjust coordinates back)
+    
+    Returns:
+        annotated_img: Image with particles annotated
+    """
+    annotated_img = img.copy()
+    
+    # Define color for bounding boxes (green)
+    box_color = (0, 255, 0)
+    text_color = (0, 0, 255)  # Red for particle IDs
+    
+    for particle in particles_data:
+        contour = particle['contour']
+        particle_id = particle['particle_id']
+        
+        # Get bounding rectangle
+        x, y, w, h = cv2.boundingRect(contour)
+        
+        # Draw bounding rectangle
+        cv2.rectangle(annotated_img, (x, y), (x + w, y + h), box_color, 2)
+        
+        # Draw contour
+        cv2.drawContours(annotated_img, [contour], 0, box_color, 1)
+        
+        # Draw particle ID at the center of bounding box
+        text_x = x + w // 2
+        text_y = y + h // 2
+        cv2.putText(annotated_img, str(particle_id),
+                    (text_x, text_y),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.5, text_color, 1)
+    
+    return annotated_img
+
+
+def generate_particle_histogram(particles_data, pixels_per_cm=None):
+    """
+    Generate histogram data for particle size distribution.
+    
+    Args:
+        particles_data: List of particle dictionaries
+        pixels_per_cm: Calibration factor (for mm conversion)
+    
+    Returns:
+        histogram_data: Dictionary with histogram information
+    """
+    if not particles_data:
+        return {'bins': [], 'frequencies': [], 'unit': 'pixels'}
+    
+    # Use diameter in mm if available, otherwise use pixels
+    if pixels_per_cm is not None and particles_data[0].get('diameter_mm') is not None:
+        diameters = np.array([p['diameter_mm'] for p in particles_data])
+        unit = 'mm'
+    else:
+        diameters = np.array([p['diameter_pixels'] for p in particles_data])
+        unit = 'pixels'
+    
+    # Create histogram
+    counts, bin_edges = np.histogram(diameters, bins=10)
+    bin_centers = (bin_edges[:-1] + bin_edges[1:]) / 2
+    
+    histogram_data = {
+        'bins': [float(b) for b in bin_centers],
+        'frequencies': [int(c) for c in counts],
+        'unit': unit,
+        'min_value': float(np.min(diameters)),
+        'max_value': float(np.max(diameters))
+    }
+    
+    return histogram_data
+
+
+def process_particle_size_analysis(img, pixels_per_cm=None, min_area_threshold=10):
+    """
+    Main function for particle size determination analysis.
+    
+    Args:
+        img: OpenCV image (BGR format)
+        pixels_per_cm: Calibration factor for size conversion (optional)
+        min_area_threshold: Minimum area to consider as valid particle
+    
+    Returns:
+        result: Dictionary containing analysis results
+    """
+    try:
+        # Step 1: Preprocess image
+        cleaned = preprocess_for_particle_analysis(img)
+        
+        # Step 2: Detect particles
+        contours = detect_particles(cleaned)
+        
+        if not contours:
+            return {
+                'error': 'No particles detected',
+                'status': 'warning'
+            }
+        
+        # Step 3: Calculate particle metrics
+        particles_data = calculate_particle_metrics(contours, min_area_threshold)
+        
+        if not particles_data:
+            return {
+                'error': f'No valid particles found (area threshold: {min_area_threshold} pixels²)',
+                'status': 'warning'
+            }
+        
+        # Step 4: Convert to mm if calibration available
+        particles_data = convert_diameter_to_mm(particles_data, pixels_per_cm)
+        
+        # Step 5: Calculate statistics
+        stats = calculate_particle_statistics(particles_data)
+        
+        # Step 6: Create DataFrame
+        df = create_particles_dataframe(particles_data)
+        
+        # Step 7: Draw particles on image
+        annotated_img = draw_particles_on_image(img, particles_data)
+        
+        # Step 8: Generate histogram data
+        histogram_data = generate_particle_histogram(particles_data, pixels_per_cm)
+        
+        # Step 9: Encode images to base64
+        _, annotated_buffer = cv2.imencode('.jpg', annotated_img)
+        annotated_base64 = base64.b64encode(annotated_buffer).decode('utf-8')
+        
+        _, cleaned_buffer = cv2.imencode('.jpg', cleaned)
+        cleaned_base64 = base64.b64encode(cleaned_buffer).decode('utf-8')
+        
+        # Step 10: Convert DataFrame to CSV string
+        csv_string = df.to_csv(index=False)
+        
+        return {
+            'status': 'success',
+            'particle_count': stats['total_count'],
+            'statistics': stats,
+            'dataframe': df.to_dict('records'),
+            'csv_data': csv_string,
+            'annotated_image': f"data:image/jpeg;base64,{annotated_base64}",
+            'cleaned_image': f"data:image/jpeg;base64,{cleaned_base64}",
+            'histogram': histogram_data
+        }
+        
+    except Exception as e:
+        return {
+            'error': str(e),
+            'status': 'error'
+        }

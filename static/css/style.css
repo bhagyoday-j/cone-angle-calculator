@@ -40,6 +40,47 @@ header {
     margin-bottom: 3rem;
 }
 
+.header-top {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1rem;
+    margin-bottom: 1rem;
+}
+
+.header-nav {
+    display: flex;
+    gap: 1rem;
+    justify-content: center;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.nav-link {
+    padding: 0.6rem 1.2rem;
+    border-radius: 8px;
+    text-decoration: none;
+    color: var(--text-main);
+    font-weight: 600;
+    font-size: 0.95rem;
+    transition: all 0.3s ease;
+    border: 1px solid var(--border);
+    display: inline-block;
+}
+
+.nav-link:hover {
+    background: rgba(79, 70, 229, 0.1);
+    border-color: var(--primary);
+    transform: translateY(-2px);
+}
+
+.nav-link.active {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: white;
+    box-shadow: 0 4px 15px rgba(79, 70, 229, 0.3);
+}
+
 header h1 {
     font-size: 2.5rem;
     font-weight: 700;

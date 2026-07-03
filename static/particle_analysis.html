@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Particle Size Analysis - Powder Analysis System</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/particle_analysis.css') }}">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="app-container">
+        <header>
+            <div class="header-top">
+                <h1>Particle Size Analysis</h1>
+                <nav class="header-nav">
+                    <a href="/" class="nav-link">📐 Angle of Repose</a>
+                    <a href="{{ url_for('static', filename='particle_analysis.html') }}" class="nav-link active">⚛️ Particle Size Analysis</a>
+                </nav>
+            </div>
+            <p>Detect and measure individual particles in images.</p>
+        </header>
+
+        <main>
+            <!-- Alerts -->
+            <div class="alert error" id="errorAlert"></div>
+            <div class="alert success" id="successAlert"></div>
+
+            <!-- Input Section -->
+            <div class="card">
+                <h2>📤 Upload Image</h2>
+                <div class="form-group">
+                    <label for="imageUpload">Select Image:</label>
+                    <input type="file" id="imageUpload" accept="image/*" required>
+                </div>
+
+                <div class="particle-options">
+                    <div class="form-group">
+                        <label for="pixelsPerCm">Pixels per CM (Calibration - Optional):</label>
+                        <input type="number" id="pixelsPerCm" placeholder="Leave empty for pixel units" step="0.1" min="0">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="minAreaThreshold">Minimum Area Threshold (pixels²):</label>
+                        <input type="number" id="minAreaThreshold" value="10" min="1">
+                    </div>
+
+                    <button class="btn primary" onclick="analyzeParticles()">🔍 Analyze Particles</button>
+                </div>
+            </div>
+
+            <!-- Loading Spinner -->
+            <div class="loading-overlay" id="loadingOverlay">
+                <div class="spinner"></div>
+                <p>Processing image...</p>
+            </div>
+
+            <!-- Results Section -->
+            <div class="card hidden" id="resultsSection">
+                <h2>📊 Analysis Results</h2>
+
+                <!-- Statistics -->
+                <div class="stats-grid" id="statsGrid"></div>
+
+                <!-- Tabs -->
+                <div class="tabs">
+                    <button class="tab-btn active" onclick="switchTab('tab-image')">🖼️ Annotated Image</button>
+                    <button class="tab-btn" onclick="switchTab('tab-data')">📋 Particle Data</button>
+                    <button class="tab-btn" onclick="switchTab('tab-histogram')">📈 Histogram</button>
+                </div>
+
+                <!-- Tab: Image -->
+                <div class="tab-content active" id="tab-image">
+                    <div class="image-preview">
+                        <img id="annotatedImage" src="" alt="Annotated particles">
+                    </div>
+                </div>
+
+                <!-- Tab: Data Table -->
+                <div class="tab-content" id="tab-data">
+                    <div class="table-container">
+                        <table id="particleTable">
+                            <thead>
+                                <tr id="tableHeader"></tr>
+                            </thead>
+                            <tbody id="tableBody"></tbody>
+                        </table>
+                    </div>
+                    <div class="btn-group">
+                        <button class="btn secondary" onclick="downloadCSV()">⬇️ Download as CSV</button>
+                    </div>
+                </div>
+
+                <!-- Tab: Histogram -->
+                <div class="tab-content" id="tab-histogram">
+                    <div class="histogram-container">
+                        <div class="histogram-bars" id="histogramBars"></div>
+                    </div>
+                </div>
+
+                <button class="btn primary" onclick="resetAnalysis()">🔄 Analyze Another Image</button>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        let currentImageFile = null;
+        let analysisResult = null;
+
+        // Handle file selection
+        document.getElementById('imageUpload').addEventListener('change', function(e) {
+            currentImageFile = e.target.files[0];
+            if (currentImageFile) {
+                showAlert('success', `Image selected: ${currentImageFile.name}`);
+            }
+        });
+
+        // Show alert
+        function showAlert(type, message) {
+            const alertId = type === 'error' ? 'errorAlert' : 'successAlert';
+            const alert = document.getElementById(alertId);
+            alert.textContent = message;
+            alert.classList.add('active');
+            setTimeout(() => alert.classList.remove('active'), 5000);
+        }
+
+        // Analyze particles
+        async function analyzeParticles() {
+            if (!currentImageFile) {
+                showAlert('error', 'Please select an image file');
+                return;
+            }
+
+            document.getElementById('loadingOverlay').classList.add('active');
+
+            const formData = new FormData();
+            formData.append('image', currentImageFile);
+
+            const pixelsPerCm = document.getElementById('pixelsPerCm').value;
+            if (pixelsPerCm) {
+                formData.append('pixels_per_cm', pixelsPerCm);
+            }
+
+            const minArea = document.getElementById('minAreaThreshold').value;
+            formData.append('min_area_threshold', minArea);
+
+            try {
+                const response = await fetch('/analyze_particle_size', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const result = await response.json();
+
+                if (result.status === 'success') {
+                    analysisResult = result;
+                    displayResults(result);
+                    document.getElementById('resultsSection').classList.remove('hidden');
+                    showAlert('success', `✅ Found ${result.particle_count} particles!`);
+                } else {
+                    showAlert('error', `Error: ${result.error}`);
+                }
+            } catch (error) {
+                showAlert('error', `Request failed: ${error.message}`);
+            } finally {
+                document.getElementById('loadingOverlay').classList.remove('active');
+            }
+        }
+
+        // Display results
+        function displayResults(result) {
+            const stats = result.statistics;
+
+            // Display statistics
+            const statsGrid = document.getElementById('statsGrid');
+            statsGrid.innerHTML = '';
+
+            const statsData = [
+                { label: 'Total Particles', value: result.particle_count },
+                { label: 'Average Diameter', value: `${stats.average_diameter_pixels.toFixed(2)} px` },
+                { label: 'Min Diameter', value: `${stats.min_diameter_pixels.toFixed(2)} px` },
+                { label: 'Max Diameter', value: `${stats.max_diameter_pixels.toFixed(2)} px` },
+                { label: 'Median Diameter', value: `${stats.median_diameter_pixels.toFixed(2)} px` }
+            ];
+
+            if (stats.average_diameter_mm !== null) {
+                statsData.push(
+                    { label: 'Average (mm)', value: `${stats.average_diameter_mm.toFixed(4)} mm` },
+                    { label: 'Min (mm)', value: `${stats.min_diameter_mm.toFixed(4)} mm` },
+                    { label: 'Max (mm)', value: `${stats.max_diameter_mm.toFixed(4)} mm` },
+                    { label: 'Median (mm)', value: `${stats.median_diameter_mm.toFixed(4)} mm` }
+                );
+            }
+
+            statsData.forEach(stat => {
+                const box = document.createElement('div');
+                box.className = 'stat-box';
+                box.innerHTML = `<span class="stat-label">${stat.label}</span><span class="stat-value">${stat.value}</span>`;
+                statsGrid.appendChild(box);
+            });
+
+            // Display image
+            document.getElementById('annotatedImage').src = result.annotated_image;
+
+            // Display table
+            displayTable(result.dataframe);
+
+            // Display histogram
+            displayHistogram(result.histogram);
+        }
+
+        // Display particle table
+        function displayTable(dataframe) {
+            const header = document.getElementById('tableHeader');
+            const body = document.getElementById('tableBody');
+
+            header.innerHTML = '';
+            body.innerHTML = '';
+
+            if (dataframe.length === 0) return;
+
+            // Create header
+            const firstRow = dataframe[0];
+            for (const key in firstRow) {
+                const th = document.createElement('th');
+                th.textContent = key;
+                header.appendChild(th);
+            }
+
+            // Create rows (show first 50)
+            dataframe.slice(0, 50).forEach(particle => {
+                const tr = document.createElement('tr');
+                for (const key in particle) {
+                    const td = document.createElement('td');
+                    const value = typeof particle[key] === 'number'
+                        ? particle[key].toFixed(2)
+                        : particle[key];
+                    td.textContent = value;
+                    tr.appendChild(td);
+                }
+                body.appendChild(tr);
+            });
+
+            if (dataframe.length > 50) {
+                const tr = document.createElement('tr');
+                const td = document.createElement('td');
+                td.colSpan = Object.keys(firstRow).length;
+                td.textContent = `... and ${dataframe.length - 50} more particles`;
+                td.style.textAlign = 'center';
+                td.style.fontStyle = 'italic';
+                td.style.color = 'var(--text-muted)';
+                tr.appendChild(td);
+                body.appendChild(tr);
+            }
+        }
+
+        // Display histogram
+        function displayHistogram(histogram) {
+            const container = document.getElementById('histogramBars');
+            container.innerHTML = '';
+
+            const maxFreq = Math.max(...histogram.frequencies);
+
+            histogram.frequencies.forEach((freq, idx) => {
+                const bar = document.createElement('div');
+                bar.className = 'histogram-bar';
+                const heightPercent = (freq / maxFreq) * 100;
+                bar.style.height = heightPercent + '%';
+                bar.title = `${histogram.bins[idx].toFixed(2)} ${histogram.unit}: ${freq} particles`;
+                container.appendChild(bar);
+            });
+        }
+
+        // Download CSV
+        function downloadCSV() {
+            if (!analysisResult || !analysisResult.csv_data) {
+                showAlert('error', 'No CSV data available');
+                return;
+            }
+
+            const csv = analysisResult.csv_data;
+            const blob = new Blob([csv], { type: 'text/csv' });
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'particle_analysis.csv';
+            document.body.appendChild(a);
+            a.click();
+            window.URL.revokeObjectURL(url);
+            document.body.removeChild(a);
+        }
+
+        // Switch tabs
+        function switchTab(tabName) {
+            document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+            document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
+
+            document.getElementById(tabName).classList.add('active');
+            event.target.classList.add('active');
+        }
+
+        // Reset analysis
+        function resetAnalysis() {
+            document.getElementById('imageUpload').value = '';
+            currentImageFile = null;
+            analysisResult = null;
+            document.getElementById('resultsSection').classList.add('hidden');
+            showAlert('success', 'Ready for new analysis');
+        }
+    </script>
+</body>
+</html>
